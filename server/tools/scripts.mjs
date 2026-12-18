@@ -673,7 +673,8 @@ for (const c of (await eda.pcb_PrimitiveComponent.getAll()) || []) {
   try { b = await eda.pcb_Primitive.getPrimitivesBBox([id]); } catch (e) {}
   parts.push({ ref, x: S.mm(c.getState_X()), y: S.mm(c.getState_Y()), layer: L(c.getState_Layer()), value: c.getState_Name(), footprint: (c.getState_Footprint() || {}).name, lcsc: c.getState_SupplierId() || '', mpn: c.getState_ManufacturerId() || '', in_bom: c.getState_AddIntoBom(), bbox: b ? { minX: S.mm(b.minX), minY: S.mm(b.minY), maxX: S.mm(b.maxX), maxY: S.mm(b.maxY) } : null });
 }
-try { for (const p of (await eda.pcb_PrimitivePad.getAll()) || []) pads.push(padOf(p, 'FREE')); } catch (e) {}
+const seen = new Set(pads.map(p => p.id));
+try { for (const p of (await eda.pcb_PrimitivePad.getAll()) || []) { const f = padOf(p, 'FREE'); if (!seen.has(f.id)) pads.push(f); } } catch (e) {}
 const pours = new Map();
 for (const p of (await eda.pcb_PrimitivePour.getAll()) || []) pours.set(p.getState_PrimitiveId(), { net: p.getState_Net() || '', layer: L(p.getState_Layer()) });
 const fills = [];

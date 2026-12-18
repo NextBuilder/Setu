@@ -93,3 +93,20 @@ test("EasyEDA fill paths parse into rings", () => {
   assert.ok(fillContains(f, 2, 2) && !fillContains(f, 5, 5));
   assert.ok(parsePath([[0, 0, "L", 5, 0, 5, 5], [1, 1, "L", 2, 1, 2, 2]]).length === 2);
 });
+
+test("EasyEDA fills in complexPolygon form and 10-mil units land on the copper", async () => {
+  const { fromEasyEda } = await import("../server/engine/model.mjs");
+  const raw = {
+    layers: ["top", "bottom"],
+    tracks: [],
+    vias: [{ id: "v", net: "GND", x: 127, y: -127, d: 0.6, drill: 0.3 }],
+    pads: [{ id: "p", ref: "J1", number: "1", net: "GND", layers: "all", x: 110, y: -110, w: 1.5, h: 1.5 }],
+    parts: [],
+    fills: [{ id: "f", net: "GND", layer: "bottom", path: { complexPolygon: [[400, -400, "L", 600, -400, 600, -600, 400, -600]] } }],
+  };
+  const m = fromEasyEda(raw);
+  assert.equal(m.fills.length, 1);
+  assert.ok(fillContains(makeFill(m.fills[0]), 127, -127));
+  const c = connectivity(prepare(m));
+  assert.equal(c.unconnected.length, 0);
+});

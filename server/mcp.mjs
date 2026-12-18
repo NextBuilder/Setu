@@ -5,7 +5,7 @@ import { tools as edaTools } from "./tools/eda.mjs";
 import { tools as engineeringTools } from "./tools/engineering.mjs";
 import { tools as gateTools } from "./tools/gates.mjs";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 export const allTools = () => [...edaTools, ...gateTools, ...engineeringTools];
 
 export class Server {
