@@ -34,8 +34,19 @@ Two habits run through every gate:
   written into the review checklist for Gates 2, 5 and 6, and power widths go into net classes.
 
 Ask the user only where the answer changes the design, and always offer suggested options.
-Show a short plan and get approval after Gate 1; after that, work through the gates and report
-at each one.
+Show a short plan and get approval after Gate 1; after that, work through the gates without
+status chatter and report once per gate.
+
+**Four hard rules** (each one cost a board before):
+1. **Spec before layout.** `set_design_spec` holds the board size, keep-outs and the real
+   maximum current of every rail. `design_board` refuses to start without the currents, and
+   power copper is sized from them (IPC-2152).
+2. **Pinout before placement.** `check_pinout` after `import_changes_to_pcb`; every finding is
+   settled against the datasheet before a part is placed.
+3. **Evidence, not opinion.** A stage is done only when its checks ran and passed. Never say
+   "all good" from a partial check.
+4. **One release gate.** `release_check` must say READY; `export_manufacturing` refuses
+   anything else unless the user accepts the risk in writing.
 
 ## Gate 0 — Requirements brief
 
@@ -53,7 +64,8 @@ Pin down, with suggested options for each:
 - A caption for every connector, button and LED (MOTOR A, PD IN, USER) and the product name and
   version for the silkscreen
 
-Write the brief back to the user before Gate 1.
+Write the brief back to the user before Gate 1, then store it with `set_design_spec` (board,
+copper, rails with current_a, parts that dissipate power, fast nets).
 
 ## Gate 1 — Architecture, part selection, research
 
@@ -93,12 +105,14 @@ Load the easyeda-schematic skill. A whole schematic can go to the
 Load the easyeda-pcb and easyeda-pro-layout skills. A whole layout (Gates 3–5) can go to the
 **easyeda-layout-agent**, which owns the board until it hands back a self-checked result.
 
-1. `import_changes_to_pcb`, then `list_pcb_components`: every part arrived.
+1. `import_changes_to_pcb`, then `list_pcb_components`: every part arrived. A board imported
+   from KiCad or another tool: `repair_imported_project` first. Then `check_pinout`: zero errors
+   before any placement.
 2. `add_board_outline` (size from Gate 0, rounded corners), `add_mounting_holes`,
    `set_copper_layers`.
 3. Stackup: for impedance-critical nets choose a preset (`list_stackups`) and solve widths with
    `calc_impedance` — USB 2.0 is a 90 Ω differential pair, RF feeds 50 Ω.
-4. Rules and net classes: power widths from `calc_trace_width`; start from 0.2 mm clearance,
+4. Rules and net classes: power widths from the spec (IPC-2152, `calc_trace_width`); start from 0.2 mm clearance,
    0.25 mm signal, 0.5 mm power, 0.3/0.6 mm vias; `create_net_class`,
    `create_differential_pair`; read back with `get_design_rules`.
 5. Agree the style with the user — form factor, connector standard, mask colour —
@@ -126,17 +140,21 @@ capacitors at its pins, and `view_design` reviewed against the layout review fin
    it unseen.
 4. Silkscreen with `add_board_text`: captions, pin labels, designators, the product block
    (easyeda-pro-silkscreen skill).
-5. `run_drc`: 0 violations and 0 unrouted connections; `list_nets` lengths for matched groups.
+5. `stitch_ground` joins every ground pad the pours miss; `rebuild_pours`.
+6. `check_board`: no shorts or unconnected pads, every power net passes IPC-2152 with enough
+   vias, no part above its temperature limit, no fast net without a plane under it.
+7. `run_drc`: 0 violations and 0 unrouted connections; `list_nets` lengths for matched groups.
 
 ## Gate 6 — Independent review
 
-A design must not grade itself. Delegate to the **easyeda-pro-review-agent** (fresh context),
+Run `release_check` first and fix everything it lists in one pass. Then the design must not grade
+itself: delegate once to the **easyeda-pro-review-agent** (fresh context),
 then check its report against the [expert checklist](references/expert-checklist.md) and
 `view_design`. Fix every finding, then re-run the Gate 2, 5 and 6 checks.
 
 ## Gate 7 — Manufacturing and bring-up
 
-1. Load the easyeda-manufacture skill. `run_drc`, then `export_manufacturing`
+1. Load the easyeda-manufacture skill. `release_check` READY, then `export_manufacturing`
    (manufacturer-neutral: it must build at JLCPCB and PCBWay). Hand the package to the
    **easyeda-manufacture-agent**; fix every finding and export again until it reports READY TO
    ORDER.
@@ -149,5 +167,5 @@ then check its report against the [expert checklist](references/expert-checklist
 
 One table: each gate, its checks, the evidence (counts, verdicts), and status
 PASS / FAIL / INCOMPLETE, followed by the easyeda-product-board scorecard. The board is "ready
-to order" only when every gate is PASS. Recommend a small first batch (5 boards) and the
+to order" only when every gate is PASS and `release_check` says READY. Recommend a small first batch (5 boards) and the
 bring-up plan before volume.

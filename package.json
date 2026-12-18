@@ -1,6 +1,6 @@
 {
   "name": "setu",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Next Builder's private design toolkit.",
   "private": true,
   "type": "module",

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { allTools } from "../server/mcp.mjs";
 
 const SECTIONS = [
+  ["Requirements and release gate", ["set_design_spec", "get_design_spec", "check_pinout", "check_board", "stitch_ground", "release_check"]],
   ["Connection and project", ["setu_status", "select_window", "get_project_info", "open_document", "save_project", "backup_project"]],
   ["Parts", ["search_parts", "get_parts_by_lcsc"]],
   ["Schematic", ["list_schematic_components", "get_component_pins", "place_schematic_component", "modify_schematic_component", "add_wires", "add_net_flags", "add_schematic_text", "delete_schematic_items", "run_erc", "list_nets", "get_netlist", "export_schematic"]],
@@ -28,7 +29,7 @@ export function render() {
     "",
     "Every successful call that starts a design stage adds a `[setu]` line naming the skill to load,",
     "and calls that end a stage (`run_erc`, `run_drc`, `auto_route`, `design_board`, `export_manufacturing`) name the",
-    "review agent to run next.",
+    "review agent to run next. `export_manufacturing` runs `release_check` first and refuses a board that is not READY.",
   ];
   for (const [title, names] of SECTIONS) {
     out.push("", `## ${title}`, "", "| Tool | What it does |", "|---|---|");

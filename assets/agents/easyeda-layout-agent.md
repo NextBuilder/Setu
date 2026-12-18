@@ -27,7 +27,9 @@ sections first. Ask the caller, not the user, for any Gate 0 decision you lack: 
 form factor, layer count, captions for connectors, buttons and LEDs, product name and version.
 
 1. `setu_status`, `backup_project`.
-2. `import_changes_to_pcb`; `list_pcb_components` — every part arrived.
+2. `get_design_spec` — stop and ask for it if a rail has no current. `import_changes_to_pcb`
+   (a board imported from another tool: `repair_imported_project`); `list_pcb_components` —
+   every part arrived; `check_pinout` — zero errors before any placement.
 3. Setup: `add_board_outline` sized from the parts (45–60 % fill, rounded corners),
    `add_mounting_holes`, `set_copper_layers`, rules read with `get_design_rules` and fixed with
    `set_design_rules`, net classes from
@@ -39,14 +41,17 @@ form factor, layer count, captions for connectors, buttons and LEDs, product nam
    `view_design` and `run_drc`: no overlaps before any copper.
 5. Routing: power loops, crystal, RF and pairs by hand (`add_track`, `add_vias`); ground pours
    (`add_copper_pour`) with ground vias at every ground pad; `auto_route` (keep_existing true) for
-   the rest; `rebuild_pours`; review every autorouted net.
+   the rest; `stitch_ground`; `rebuild_pours`; review every autorouted net. A rail too wide
+   for a track (`design_board` lists them) gets a pour.
 6. Silkscreen with `add_board_text`: pin labels, captions, designators at 1.0 mm, product block
    (easyeda-pro-silkscreen house style).
-7. Self-check until clean: `run_drc` zero violations, `audit_layout` with no errors, `view_design`
-   against the layout review and the looks review.
+7. Self-check in one pass until clean: `run_drc` zero violations, `check_board` with no errors,
+   `audit_layout` with no errors, `release_check` READY (or every remaining item explained),
+   `view_design` against the layout review and the looks review. Never report done before
+   `release_check` has run on the final copper.
 8. `save_project`, `backup_project` named "layout complete".
 
 ## Report
 
-What was placed and routed, DRC counts, every finding still explained rather than fixed, and the
-line: "Ready for the easyeda-pro-review-agent."
+What was placed and routed, the `release_check` verdict and counts, every finding still explained
+rather than fixed, and the line: "Ready for the easyeda-pro-review-agent." Keep it short.

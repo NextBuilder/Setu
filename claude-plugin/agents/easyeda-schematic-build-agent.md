@@ -17,7 +17,8 @@ will all read. You own every schematic change until you hand back a saved, ERC-c
 
 ## Instructions
 
-1. `setu_status`, `get_project_info`, `list_schematic_components` — know what already exists.
+1. `setu_status`, `get_project_info`, `get_design_spec`, `list_schematic_components` — know
+   what already exists and what the design must carry.
 2. `backup_project` before the first change.
 3. For each block in signal-flow order:
    - choose parts with `search_parts` / `get_parts_by_lcsc` (JLCPCB basic parts first, in stock,
@@ -26,9 +27,12 @@ will all read. You own every schematic change until you hand back a saved, ERC-c
    - place the parts (`place_schematic_component`) on the existing grid;
    - read pins (`get_component_pins`) and wire exactly to them (`add_wires`), power flags at every
      power pin (`add_net_flags`), net names only for signals leaving the block;
-   - set values and part numbers (`modify_schematic_component`); option links DNP;
+   - set values and part numbers (`modify_schematic_component`): every assembled part gets its
+     LCSC number and MPN, checked in stock; option links DNP; hide every property except
+     designator and value;
    - check the block's nets with `get_netlist`.
 4. `run_erc` until zero errors; `view_design` (schematic) to check it reads block by block.
+   Record each rail's maximum current and each hot part with `set_design_spec`.
 5. `save_project`.
 
 ## Report

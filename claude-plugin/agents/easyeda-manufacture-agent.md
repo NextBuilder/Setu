@@ -17,7 +17,8 @@ not run is INCOMPLETE, never a pass.
 
 ## Instructions
 
-1. `run_erc` and `run_drc` are clean; pours rebuilt after the last copper change.
+1. `release_check` says READY (pours rebuilt after the last copper change); anything else is a
+   blocker unless the user accepted it in writing.
 2. `list_schematic_components`: every fitted part has a value, footprint and orderable LCSC
    number; DNP only as "out of the BOM"; alternates noted for single-source parts
    (`search_parts`).

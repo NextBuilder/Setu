@@ -5,6 +5,9 @@ import { join } from "node:path";
 import * as S from "./scripts.mjs";
 import { json, fail, text, image } from "./result.mjs";
 import { place, audit } from "./placer.mjs";
+import { releaseCheck, loadSpec, boardChecks, stitchNow } from "./gates.mjs";
+import { ipc2152WidthMm, OZ_MM } from "../engine/ipc.mjs";
+import { netKind } from "../engine/checks.mjs";
 
 export const script = (body, args) => `${S.PRELUDE}\nconst A = ${JSON.stringify(args ?? {})};\n${body}`;
 
@@ -14,7 +17,7 @@ export function failure(e) {
   return `EasyEDA reported: ${e}`;
 }
 
-const exec = (ctx, body, args, secs) => ctx.bridge.execute(script(body, args), secs * 1000);
+export const exec = (ctx, body, args, secs) => ctx.bridge.execute(script(body, args), secs * 1000);
 
 async function run(ctx, body, args, secs, output) {
   let value;
@@ -28,7 +31,7 @@ async function run(ctx, body, args, secs, output) {
   return json(value);
 }
 
-function documentsDir() {
+export function documentsDir() {
   if (process.platform === "win32") {
     try {
       const out = execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "/v", "Personal"], { encoding: "utf8", windowsHide: true });
@@ -154,6 +157,14 @@ async function designBoard(ctx, a) {
     if (a.layers) await step(`set ${a.layers} copper layers`, S.SET_COPPER_LAYERS, { count: a.layers }, 30);
     let data = await step("read the board", S.READ_BOARD, {}, 120);
     if (!data.parts.length) return fail("The PCB has no footprints after importing. Place the parts in the schematic first.");
+    const project = await exec(ctx, S.PROJECT_ID, {}, 15);
+    const spec = (project && loadSpec(project.uuid)) || {};
+    const nets = new Set(data.parts.flatMap((p) => p.pads.map((x) => x.net)).filter(Boolean));
+    if (!nets.size) return fail("No pad on the PCB has a net: the PCB is not linked to its schematic. Run repair_imported_project or import_changes_to_pcb first.");
+    const rails = new Map((spec.rails || []).map((r) => [r.net, Number(r.current_a)]));
+    const missing = [...nets].filter((n) => netKind(n) === "power" && !(rails.get(n) > 0));
+    if (missing.length && !a.skip_spec) return fail(`Set the real maximum current of ${missing.join(", ")} with set_design_spec before layout (rails: [{net, current_a}]). Power copper is sized from it.`);
+    if (!a.width_mm && spec.board?.width_mm && spec.board?.height_mm) Object.assign(a, { width_mm: spec.board.width_mm, height_mm: spec.board.height_mm });
     let board = data.board;
     if (!board || a.width_mm || a.replace_outline) {
       const pad = (a.hole_pad_mm ?? 6) + 1;
@@ -179,6 +190,23 @@ async function designBoard(ctx, a) {
       await step(`${ground} pour on bottom`, S.ADD_POUR, { net: ground, layer: "bottom", inset_mm: 0.5, name: `${ground}_BOTTOM` }, 60);
     }
     let routing = null;
+    const pour_needed = [];
+    if (rails.size) {
+      const rise = spec.temp_rise_c ?? 20;
+      const t = (spec.copper?.outer_oz ?? 1) * OZ_MM;
+      const track = {};
+      const net_rules = {};
+      for (const [net, i] of rails) {
+        if (!nets.has(net) || !(i > 0)) continue;
+        const need = Math.round(ipc2152WidthMm(i, rise, t) * 100) / 100;
+        const w = Math.min(Math.max(need, 0.25), a.max_track_mm ?? 3);
+        if (need > w) pour_needed.push({ net, current_a: i, width_needed_mm: need });
+        const name = `pw_${net.replace(/[^A-Za-z0-9]/g, "_")}`;
+        track[name] = { editName: name, unit: "mm", isSetDefault: false, form: { status: 1, data: { 1: { minValue: Math.min(w, Math.max(0.25, need * 0.6)), defaultValue: w, maxValue: Math.max(w, 5) } } } };
+        net_rules[net] = { Track: name };
+      }
+      if (Object.keys(track).length) await step("size power tracks from the spec (IPC-2152)", S.SET_RULES, { patch: { Physics: { Track: track } }, net_rules }, 60);
+    }
     if (a.route !== false) {
       const ignore = a.pours !== false ? [ground] : undefined;
       routing = await step("autoroute", S.AUTO_ROUTE, { keep_existing: true, ignore_nets: ignore, priority: "completion" }, 900);
@@ -188,20 +216,53 @@ async function designBoard(ctx, a) {
         await step("rebuild pours and remove copper islands", S.REBUILD_POURS, {}, 300);
       }
     }
+    let stitched = null;
+    if (a.pours !== false && a.route !== false) {
+      try {
+        stitched = await stitchNow(ctx, ground);
+        steps.push({ step: `stitch isolated ${ground} pads`, ok: true });
+      } catch (e) {
+        steps.push({ step: `stitch isolated ${ground} pads`, ok: false, error: e.message });
+      }
+    }
     const drc = await step("design rule check", S.RUN_DRC, { strict: true, limit: 50 }, 300);
     data = await step("read the finished board", S.READ_BOARD, {}, 120);
+    let checks = null;
+    try {
+      checks = await boardChecks(ctx);
+      steps.push({ step: "engineering checks (connectivity, IPC-2152 power, thermal, return paths)", ok: true });
+    } catch (e) {
+      steps.push({ step: "engineering checks", ok: false, error: e.message });
+    }
     await step("save", S.SAVE, { target: "pcb" }, 30);
     return report({
+      power_needing_pours: pour_needed,
+      stitched,
+      checks,
       board: plan.board,
       placement: { placed: plan.placements.length, unplaced: plan.unplaced, wirelength_mm: plan.wirelength_mm, notes: plan.notes },
       routing,
       drc,
       layout_audit: audit(data.parts, data.board || board),
-      next: "Look at the board with view_design, fix every DRC item and audit finding, then run the easyeda-pro-review-agent. Silkscreen still needs the easyeda-pro-silkscreen pass.",
+      next: "Fix every DRC item, check and audit finding (rails in power_needing_pours need a pour or wider copper), do the silkscreen pass, then release_check must say READY before the easyeda-pro-review-agent and export.",
     });
   } catch (e) {
     return { ...report({ stopped: failure(e.message) }), isError: true };
   }
+}
+
+async function gatedExport(ctx, a) {
+  let gate;
+  try {
+    gate = await releaseCheck(ctx);
+  } catch (e) {
+    return fail(failure(e.message));
+  }
+  if ((gate.verdict === "NOT READY" || gate.verdict === "INCOMPLETE") && !a.accept_risks)
+    return fail(`Release gate: ${gate.verdict}. Fix these first (release_check lists them all), or pass accept_risks with the user's reason:\n${JSON.stringify(gate.checks, null, 1)}`);
+  const out = await run(ctx, S.EXPORT_MANUFACTURING, a, 600, "files");
+  if (!out.isError) out.content.push({ type: "text", text: `Release gate: ${gate.verdict}${a.accept_risks ? ` (accepted: ${a.accept_risks})` : ""}` });
+  return out;
 }
 
 const obj = (properties, required = []) => ({ type: "object", properties, required });
@@ -461,6 +522,8 @@ export const tools = [
       pours: bool(true),
       route: bool(true),
       import: bool(true),
+      max_track_mm: { type: "number", default: 3 },
+      skip_spec: bool(false),
     }),
     run: (a, ctx) => designBoard(ctx, a),
   },
@@ -561,18 +624,18 @@ export const tools = [
     60,
     "image",
   ),
-  eda(
-    "export_manufacturing",
-    "Write the manufacturing files into a dated folder (default Documents/SETU/<name>_<date>): gerber (zip with drills), bom (csv), pick_and_place (csv, mm), and optionally ipc2581, odb, step, netlist, pdf, dxf. The files are manufacturer-neutral.",
-    obj({
+  {
+    name: "export_manufacturing",
+    description:
+      "Write the manufacturing files into a dated folder (default Documents/SETU/<name>_<date>): gerber (zip with drills), bom (csv), pick_and_place (csv, mm), and optionally ipc2581, odb, step, netlist, pdf, dxf. Manufacturer-neutral. Runs release_check first and refuses a board that is NOT READY or INCOMPLETE unless accept_risks gives the reason the user accepted.",
+    inputSchema: obj({
       name: { type: "string", description: "File name prefix, e.g. the board name and revision" },
       output_dir: str,
       formats: { type: "array", items: { type: "string", enum: ["gerber", "bom", "pick_and_place", "ipc2581", "odb", "step", "netlist", "pdf", "dxf"] }, default: ["gerber", "bom", "pick_and_place"] },
+      accept_risks: { type: "string", description: "Only when the user explicitly accepts the open findings: their reason, recorded with the files" },
     }),
-    S.EXPORT_MANUFACTURING,
-    600,
-    "files",
-  ),
+    run: (a, ctx) => gatedExport(ctx, a),
+  },
   eda(
     "export_schematic",
     "Save the schematic as SVG or PNG into a dated folder for review or documentation.",

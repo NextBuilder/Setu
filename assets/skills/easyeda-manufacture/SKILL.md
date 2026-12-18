@@ -12,6 +12,10 @@ table); the files must not depend on one fab.
 
 ## 1. Before exporting
 
+`release_check` must say READY. `export_manufacturing` runs it itself and refuses NOT READY or
+INCOMPLETE; `accept_risks` exists only for a reason the user gave in writing, and that reason goes
+into the fab notes.
+
 1. The **easyeda-pro-review-agent** has passed the layout with no open findings.
 2. `run_erc` and `run_drc`: zero errors; pours rebuilt after the last copper change.
 3. `list_schematic_components`: every fitted part has a value, a footprint and an LCSC (supplier)

@@ -13,6 +13,8 @@ Stage → skill → review agent:
 - Manufacturing files → easyeda-manufacture → easyeda-manufacture-agent
 - Anything no tool covers → easyeda-api (run_script)
 
+Hard rules: lock the requirements with set_design_spec before layout (real current of every rail); run check_pinout before placement; a board is finished only when release_check says READY, and export_manufacturing refuses it otherwise. Never call a stage done from a partial check.
+
 Fast path for a reviewed schematic: design_board lays out the whole board in one call (outline, smart_place, pours, autoroute, DRC, audit_layout); then fix what its report lists and hand the board to the easyeda-pro-review-agent. smart_place and audit_layout also work on their own.
 
 A whole schematic can be delegated to easyeda-schematic-build-agent and a whole layout to easyeda-layout-agent. In Claude the names carry the plugin prefix (setu:easyeda-schematic, setu:easyeda-pro-review-agent). Start a session with setu_status. Tool results add a short [setu] line when a stage starts or ends; act on it.`;
@@ -25,6 +27,8 @@ const POWER = { name: "power design", skill: "easyeda-power-design" };
 const HIGH_SPEED = { name: "high-speed and RF", skill: "easyeda-high-speed-rf" };
 const MANUFACTURE = { name: "manufacturing", skill: "easyeda-manufacture" };
 const SCRIPT = { name: "scripting", skill: "easyeda-api" };
+const PLAN = { name: "requirements", skill: "easyeda-pro-workflow" };
+const REVIEW = { name: "review", skill: "easyeda-review" };
 
 const STAGES = {
   place_schematic_component: SCHEMATIC,
@@ -56,6 +60,11 @@ const STAGES = {
   create_differential_pair: HIGH_SPEED,
   export_manufacturing: MANUFACTURE,
   run_script: SCRIPT,
+  set_design_spec: PLAN,
+  check_pinout: SCHEMATIC,
+  stitch_ground: LAYOUT,
+  check_board: LAYOUT,
+  release_check: REVIEW,
 };
 
 const MILESTONES = {
@@ -65,6 +74,8 @@ const MILESTONES = {
   auto_place: "Auto placement is only a draft: review it with view_design and audit_layout against the easyeda-pro-layout placement order and fix every part by hand before routing.",
   auto_route: "Routing applied: run rebuild_pours, run_drc and view_design. When copper and silkscreen are finished, run the easyeda-pro-review-agent, fix every finding, and review again.",
   design_board: "Board laid out: look at it with view_design, fix every DRC item and audit finding in the report, do the silkscreen pass, then run the easyeda-pro-review-agent and fix every finding.",
+  check_pinout: "Every finding here is checked against the datasheet before placement; a wrong pinout found after routing costs the whole layout.",
+  release_check: "Only READY means done. Fix NOT READY and INCOMPLETE items in one pass (blocked first, then errors), run it again, then hand the board to the easyeda-pro-review-agent once.",
   run_drc: "When DRC is clean and the layout is finished, run the easyeda-pro-review-agent before any manufacturing files; fix every finding and review again.",
   export_manufacturing: "Files exported: run the easyeda-manufacture-agent to check them against the board before ordering; fix every finding and export again.",
 };

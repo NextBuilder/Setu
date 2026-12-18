@@ -51,6 +51,8 @@ test("design_board runs the whole layout against EasyEDA and reports every step"
       seen.push("place");
     } else if (m.code.includes("autoRouting")) seen.push("route");
     else if (m.code.includes("pcb_Drc.check")) result = { violations: 0, items: [] };
+    else if (m.code.includes("friendlyName || p.name } : null")) result = { uuid: "flow-test", name: "Flow" };
+    else if (m.code.includes("units: 'mil-paths'")) result = { layers: ["top", "bottom"], tracks: [], vias: [], fills: [], parts: parts.map((p) => ({ ref: p.designator, x: p.x, y: p.y, layer: "top", bbox: p.bbox, lcsc: "C1" })), pads: parts.flatMap((p) => p.pads.map((x, i) => ({ id: `${p.designator}${i}`, ref: p.designator, number: x.number, net: x.net, layers: ["top"], x: p.x + i, y: p.y, w: 0.8, h: 0.8 }))) };
     ws.send(JSON.stringify({ type: "result", id: m.id, result }));
   });
   ws.send(JSON.stringify({ type: "register", windowId: "w" }));
@@ -60,7 +62,10 @@ test("design_board runs the whole layout against EasyEDA and reports every step"
     bridge.stop();
   });
   const server = new Server({ bridge });
-  const r = await server.call("design_board", { mounting_holes: true });
+  const refused = await server.call("design_board", { mounting_holes: true });
+  assert.ok(refused.isError && /set_design_spec/.test(refused.content[0].text), refused.content[0].text);
+  seen.length = 0;
+  const r = await server.call("design_board", { mounting_holes: true, skip_spec: true });
   const report = JSON.parse(r.content[0].text);
   assert.equal(r.isError, false, r.content[0].text);
   assert.deepEqual(seen, ["outline", "place", "route", "route"]);

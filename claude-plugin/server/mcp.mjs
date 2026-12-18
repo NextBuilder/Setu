@@ -3,9 +3,10 @@ import { Guide, INSTRUCTIONS } from "./guide.mjs";
 import { fail } from "./tools/result.mjs";
 import { tools as edaTools } from "./tools/eda.mjs";
 import { tools as engineeringTools } from "./tools/engineering.mjs";
+import { tools as gateTools } from "./tools/gates.mjs";
 
-export const VERSION = "0.2.0";
-export const allTools = () => [...edaTools, ...engineeringTools];
+export const VERSION = "0.3.0";
+export const allTools = () => [...edaTools, ...gateTools, ...engineeringTools];
 
 export class Server {
   constructor(ctx) {

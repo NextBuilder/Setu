@@ -633,3 +633,85 @@ out.import_dialog = await eda.pcb_Document.importChanges();
 out.next = out.import_dialog ? 'EasyEDA shows "Confirm Importing changes": click Apply Changes, then list_nets side pcb and run_drc. Netless vias and pours left from the import show up there; give stitching vias the GND net or delete them, and re-pour.' : 'Import Changes did not open: read the EasyEDA Log panel.';
 return out;
 `;
+
+export const READ_COPPER = String.raw`
+await S.pcb();
+const L = id => String(S.layerName(id));
+const layers = ((await eda.pcb_Layer.getAllLayers()) || []).map(l => L(l.layerId ?? l.id)).filter(n => n === 'top' || n === 'bottom' || /^inner_\d+$/.test(n));
+const order = ['top', ...layers.filter(n => n.startsWith('inner_')).sort((a, b) => Number(a.slice(6)) - Number(b.slice(6))), 'bottom'];
+const tracks = [];
+for (const t of (await eda.pcb_PrimitiveLine.getAll()) || []) {
+  const layer = L(t.getState_Layer());
+  if (!order.includes(layer)) continue;
+  tracks.push({ id: t.getState_PrimitiveId(), net: t.getState_Net() || '', layer, x1: S.mm(t.getState_StartX()), y1: S.mm(t.getState_StartY()), x2: S.mm(t.getState_EndX()), y2: S.mm(t.getState_EndY()), width: S.mm(t.getState_LineWidth()) });
+}
+try {
+  for (const a of (await eda.pcb_PrimitiveArc.getAll()) || []) {
+    const layer = L(a.getState_Layer());
+    if (!order.includes(layer)) continue;
+    tracks.push({ id: a.getState_PrimitiveId(), net: a.getState_Net() || '', layer, x1: S.mm(a.getState_StartX()), y1: S.mm(a.getState_StartY()), x2: S.mm(a.getState_EndX()), y2: S.mm(a.getState_EndY()), width: S.mm(a.getState_LineWidth()) });
+  }
+} catch (e) {}
+const vias = ((await eda.pcb_PrimitiveVia.getAll()) || []).map(v => ({ id: v.getState_PrimitiveId(), net: v.getState_Net() || '', x: S.mm(v.getState_X()), y: S.mm(v.getState_Y()), d: S.mm(v.getState_Diameter()), drill: S.mm(v.getState_HoleDiameter()) }));
+const padOf = (x, ref) => {
+  const g = k => (x['getState_' + k] ? x['getState_' + k]() : x[k.charAt(0).toLowerCase() + k.slice(1)]);
+  const shape = g('Pad') || [];
+  const lay = Number(g('Layer'));
+  const w = typeof shape[1] === 'number' ? S.mm(shape[1]) : 0.5;
+  const h = typeof shape[2] === 'number' ? S.mm(shape[2]) : w;
+  return { id: g('PrimitiveId'), ref, number: String(g('PadNumber') ?? ''), net: g('Net') || '', layers: lay === 12 ? 'all' : [L(lay)], x: S.mm(g('X')), y: S.mm(g('Y')), w, h, rotation: Number(g('Rotation')) || 0 };
+};
+const pads = [];
+const parts = [];
+for (const c of (await eda.pcb_PrimitiveComponent.getAll()) || []) {
+  const id = c.getState_PrimitiveId();
+  const ref = c.getState_Designator();
+  let pins = [];
+  try { pins = (await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(id)) || []; } catch (e) {}
+  for (const p of pins) pads.push(padOf(p, ref));
+  let b;
+  try { b = await eda.pcb_Primitive.getPrimitivesBBox([id]); } catch (e) {}
+  parts.push({ ref, x: S.mm(c.getState_X()), y: S.mm(c.getState_Y()), layer: L(c.getState_Layer()), value: c.getState_Name(), footprint: (c.getState_Footprint() || {}).name, lcsc: c.getState_SupplierId() || '', mpn: c.getState_ManufacturerId() || '', in_bom: c.getState_AddIntoBom(), bbox: b ? { minX: S.mm(b.minX), minY: S.mm(b.minY), maxX: S.mm(b.maxX), maxY: S.mm(b.maxY) } : null });
+}
+try { for (const p of (await eda.pcb_PrimitivePad.getAll()) || []) pads.push(padOf(p, 'FREE')); } catch (e) {}
+const pours = new Map();
+for (const p of (await eda.pcb_PrimitivePour.getAll()) || []) pours.set(p.getState_PrimitiveId(), { net: p.getState_Net() || '', layer: L(p.getState_Layer()) });
+const fills = [];
+for (const x of (await eda.pcb_PrimitivePoured.getAll()) || []) {
+  const owner = pours.get(x.getState_PourPrimitiveId()) || { net: '', layer: '' };
+  for (const f of x.getState_PourFills() || []) if (f.fill !== false) fills.push({ id: f.id, net: owner.net, layer: owner.layer, path: S.plain(f.path) });
+}
+return { units: 'mil-paths', layers: order, tracks, vias, pads, parts, fills };
+`;
+
+export const READ_PINS = String.raw`
+await S.sch();
+const out = [];
+for (const c of (await eda.sch_PrimitiveComponent.getAll(undefined, true)) || []) {
+  if (c.getState_ComponentType() !== 'part') continue;
+  let pins = [];
+  try { pins = (await c.getAllPins()) || []; } catch (e) { try { pins = (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId())) || []; } catch (e2) {} }
+  const g = (p, k) => (p['getState_' + k] ? p['getState_' + k]() : p[k.charAt(0).toLowerCase() + k.slice(1)]);
+  out.push({ ref: c.getState_Designator(), pins: pins.map(p => ({ number: String(g(p, 'PinNumber') ?? ''), name: String(g(p, 'PinName') ?? '') })) });
+}
+return out;
+`;
+
+export const APPLY_STITCH = String.raw`
+await S.pcb();
+let vias = 0, segs = 0;
+for (const s of A.plan) {
+  const v = await eda.pcb_PrimitiveVia.create(s.net, S.mil(s.via.x), S.mil(s.via.y), S.mil(s.via.drill_mm), S.mil(s.via.diameter_mm));
+  if (v) vias++;
+  const [[x1, y1], [x2, y2]] = s.track.points;
+  const t = await eda.pcb_PrimitiveLine.create(s.net, S.layer(s.track.layer === 'top' || s.track.layer === 'bottom' ? s.track.layer : s.track.layer.replace('_', '')), S.mil(x1), S.mil(y1), S.mil(x2), S.mil(y2), S.mil(s.track.width_mm), false);
+  if (t) segs++;
+}
+for (const p of (await eda.pcb_PrimitivePour.getAll()) || []) { try { await p.rebuildCopperRegion(); } catch (e) {} }
+return { vias, tracks: segs };
+`;
+
+export const PROJECT_ID = String.raw`
+const p = await eda.dmt_Project.getCurrentProjectInfo();
+return p ? { uuid: p.uuid, name: p.friendlyName || p.name } : null;
+`;

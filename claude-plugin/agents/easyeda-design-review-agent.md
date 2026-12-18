@@ -36,12 +36,14 @@ ratings rows) and the easyeda-review skill's `references/design-checklist.md` fi
    the converter's current limit (`calc_buck`); fuse breaking capacity ≥ the source's
    short-circuit current; a power budget per source; sense lines taken before fuses and shunts.
 7. Presentation: `view_design` (schematic) — numbered titled blocks, power flags at power pins,
-   net names only between blocks.
+   net names only between blocks, no leftover property text (descriptions, keywords, URLs).
+8. Spec: `get_design_spec` — every rail has its real maximum current and every part that
+   dissipates power is listed; missing values are a major finding.
 
 ### Full scope (layout exists)
 
-Everything above, plus `run_drc`, `get_board_info`, `list_pcb_components` and `view_design`
-(pcb) against the easyeda-review skill's layout section.
+Everything above, plus `check_pinout`, `release_check`, `get_board_info`,
+`list_pcb_components` and `view_design` (pcb) against the easyeda-review skill's layout section.
 
 ## Report
 

@@ -35,6 +35,10 @@ The person or agent who did the work never signs off their own stage.
 
 ## 3. Layout review
 
+Start every layout review with `release_check`: it runs ERC, DRC, connectivity, IPC-2152 power
+copper, thermal, return paths, pinout and BOM on the live design. A check it reports as INCOMPLETE
+is never a pass. Then review what tools cannot judge, below.
+
 1. `run_drc` — zero violations, or each one explained and agreed.
 2. `get_board_info` and `get_design_rules` — layers, stackup and rules match the fab.
 3. `view_design` — placement by function, connectors on edges, switching loops tight,

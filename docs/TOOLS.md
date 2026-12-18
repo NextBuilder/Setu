@@ -1,11 +1,22 @@
 # SETU tools
 
-SETU's server registers **56 tools**. PCB positions and sizes are in millimetres;
+SETU's server registers **62 tools**. PCB positions and sizes are in millimetres;
 schematic positions are EasyEDA's schematic units (copy them from the listing tools).
 
 Every successful call that starts a design stage adds a `[setu]` line naming the skill to load,
 and calls that end a stage (`run_erc`, `run_drc`, `auto_route`, `design_board`, `export_manufacturing`) name the
-review agent to run next.
+review agent to run next. `export_manufacturing` runs `release_check` first and refuses a board that is not READY.
+
+## Requirements and release gate
+
+| Tool | What it does |
+|---|---|
+| `set_design_spec` | Lock the design requirements before layout, stored with the project: board (width_mm, height_mm, keepouts), copper (outer_oz, inner_oz), temp_rise_c (default 20), ambient_c (default 40), rails [{net, voltage, current_a}] with each rail's real maximum current, parts [{ref, kind ldo/buck/boost/mosfet/diode/resistor, vin, vout, current_a, loss_w, theta_jc_c_w, tj_max_c}], fast_nets (regexes). Arrays merge by net/ref. Every gate reads it; release_check is INCOMPLETE without it. |
+| `get_design_spec` | Read the design spec of the open project (what set_design_spec stored). |
+| `check_pinout` | Check every part's symbol pins against its footprint pads and nets before layout: pins without pads, pads without pins, ground pins on non-ground nets, supply pins on ground, NC pins that are connected, floating IC pins. Run after import_changes_to_pcb and before placement; compare anything it flags with the datasheet. |
+| `check_board` | Engineering checks on the real copper, in one call: connectivity (shorts, pads not joined to their net, dead copper), power (every power-net track against IPC-2152 and IPC-2221 for its spec current, via count per layer change), thermal (junction and board temperature of every part that dissipates power, from its copper), return_paths (fast signals without a plane under them, layer changes without a nearby ground via). Pass checks to run only some. |
+| `stitch_ground` | Join every ground pad the pours do not reach: for each isolated pad, find the nearest spot within 2.5 mm where a via lands in the main ground pour with clearance to every other net, add the via and a short track, then rebuild pours. apply false shows the plan only. |
+| `release_check` | The release gate. Runs, on the live design: spec present, ERC, DRC, nets present, connectivity, power (IPC-2152/2221), thermal, return paths, pinout, BOM part numbers. Verdict READY, READY WITH WARNINGS, NOT READY or INCOMPLETE (a check that could not run is never a pass), with the fixes ranked. A board is finished only when this says READY; export_manufacturing runs it first. |
 
 ## Connection and project
 
@@ -87,7 +98,7 @@ review agent to run next.
 | `add_board_text` | Place silkscreen (or copper) text: labels, captions, product name, version. Size 1.0 mm is the smallest every fab prints; bottom-side text is mirrored automatically. |
 | `run_drc` | EasyEDA's design rule check on the PCB: every violation (clearance, unrouted, width, hole...). A finished board has none. |
 | `view_design` | Look at the design: a picture of the PCB (zoomed to the board) or the schematic as EasyEDA shows it now. Use it to review placement, routing and silkscreen with your own eyes. |
-| `export_manufacturing` | Write the manufacturing files into a dated folder (default Documents/SETU/<name>_<date>): gerber (zip with drills), bom (csv), pick_and_place (csv, mm), and optionally ipc2581, odb, step, netlist, pdf, dxf. The files are manufacturer-neutral. |
+| `export_manufacturing` | Write the manufacturing files into a dated folder (default Documents/SETU/<name>_<date>): gerber (zip with drills), bom (csv), pick_and_place (csv, mm), and optionally ipc2581, odb, step, netlist, pdf, dxf. Manufacturer-neutral. Runs release_check first and refuses a board that is NOT READY or INCOMPLETE unless accept_risks gives the reason the user accepted. |
 
 ## Engineering calculators
 
